@@ -1,0 +1,1271 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#100d2d">
+<meta name="description" content="CHAGUAGUA GEO DASH: una aventura geométrica llena de galletas, música y diversión.">
+<title>CHAGUAGUA GEO DASH 4.1</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#100d2d;
+ color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;
+ overflow-x:hidden;
+}
+h1{
+ color:#ffe66d;
+ text-shadow:2px 3px #8b42d6;
+ margin:14px 0 4px;
+ font-size:clamp(22px,5vw,34px);
+}
+.subtitle{
+ color:#d8d0ff;
+ font-size:14px;
+ margin-bottom:8px;
+}
+canvas{
+ display:block;
+ width:min(94vw,540px);
+ height:auto;
+ margin:10px auto;
+ border:3px solid #a879ff;
+ border-radius:18px;
+ box-shadow:0 0 30px #7b42dd88;
+ touch-action:manipulation;
+}
+.controls{
+ display:flex;
+ justify-content:center;
+ align-items:center;
+ flex-wrap:wrap;
+ gap:5px;
+ padding:0 8px;
+}
+button{
+ border:0;
+ border-radius:13px;
+ padding:12px 20px;
+ margin:4px;
+ background:linear-gradient(#ffe66d,#ffb52b);
+ color:#24123e;
+ font-size:15px;
+ font-weight:bold;
+ cursor:pointer;
+ box-shadow:0 4px #a96820;
+ touch-action:manipulation;
+}
+button:active{
+ transform:translateY(3px);
+ box-shadow:none;
+}
+small{
+ display:block;
+ color:#d1c9ff;
+ padding:8px;
+ line-height:1.6;
+}
+@media(max-width:600px){
+ canvas{width:96vw;margin:8px auto}
+ button{padding:13px 16px;font-size:14px}
+}
+</style>
+</head>
+
+<body>
+
+<h1>🐶 CHAGUAGUA GEO DASH</h1>
+<div class="subtitle">¡La aventura geométrica hacia las nubes!</div>
+
+<canvas id="game" width="540" height="960"></canvas>
+
+<div class="controls">
+ <button onclick="startGame()">¡JUGAR!</button>
+ <button onclick="jump()">SALTAR 🐾</button>
+ <button onclick="toggleSound()" id="soundButton">🔊 SONIDO: ON</button>
+</div>
+
+<small>
+ESPACIO / FLECHA ARRIBA / CLIC / TOCAR PARA SALTAR<br>
+¡Recoge galletas, esquiva las figuras y alcanza nuevos niveles!<br>
+🍪 ¡Y escucha a Chaguagua decir ÑAM, ÑAM!
+</small>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const W=540,H=960;
+const GRAVITY=.62;
+
+let player,platforms,obstacles,cookies,particles;
+let cameraX=0,cameraY=0;
+let score=0,cookiesCollected=0,best=0;
+let speed=3.2,level=1,frame=0;
+let state="menu";
+let startTime=0,elapsed=0;
+let levelMessage=0;
+let soundOn=true;
+let audioCtx=null;
+
+// Música
+let musicGain=null;
+let musicTimer=null;
+let musicStep=0;
+let nextMusicTime=0;
+
+// Control de voz para evitar que se repita demasiado rápido
+let lastNomNom=0;
+
+best=Number(localStorage.getItem("chaguaguaBest")||0);
+
+// -----------------------------
+// AUDIO
+// -----------------------------
+
+function initializeAudio(){
+
+ const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+ if(!AudioContextClass)return false;
+
+ if(!audioCtx){
+  audioCtx=new AudioContextClass();
+ }
+
+ if(audioCtx.state==="suspended"){
+  audioCtx.resume();
+ }
+
+ if(!musicGain){
+  musicGain=audioCtx.createGain();
+  musicGain.gain.value=0;
+  musicGain.connect(audioCtx.destination);
+ }
+
+ return true;
+}
+
+function sound(frequency,duration,type="sine",volume=.08){
+
+ if(!soundOn)return;
+
+ try{
+  if(!initializeAudio())return;
+
+  const osc=audioCtx.createOscillator();
+  const gain=audioCtx.createGain();
+
+  osc.type=type;
+  osc.frequency.setValueAtTime(frequency,audioCtx.currentTime);
+
+  gain.gain.setValueAtTime(volume,audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(
+   .001,audioCtx.currentTime+duration
+  );
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  osc.start();
+  osc.stop(audioCtx.currentTime+duration);
+
+ }catch(e){}
+}
+
+// -----------------------------
+// ¡ÑAM, ÑAM! DE CHAGUAGUA
+// -----------------------------
+
+function playNomNom(){
+
+ if(!soundOn)return;
+
+ // Efecto de mordida: funciona aunque no exista voz instalada
+ sound(300,.09,"triangle",.09);
+ setTimeout(()=>sound(230,.10,"triangle",.07),100);
+
+ // Evitar que varias galletas produzcan voces superpuestas
+ const now=Date.now();
+ if(now-lastNomNom<650)return;
+ lastNomNom=now;
+
+ // Voz del navegador en español
+ if("speechSynthesis" in window && "SpeechSynthesisUtterance" in window){
+
+  try{
+   const message=new SpeechSynthesisUtterance("¡Ñam, ñam!");
+
+   message.lang="es-MX";
+   message.rate=1.15;
+   message.pitch=1.35;
+   message.volume=.9;
+
+   // Buscar una voz en español si está disponible
+   const voices=window.speechSynthesis.getVoices();
+   const spanishVoice=voices.find(v=>
+    v.lang && v.lang.toLowerCase().startsWith("es")
+   );
+
+   if(spanishVoice){
+    message.voice=spanishVoice;
+   }
+
+   window.speechSynthesis.speak(message);
+
+  }catch(e){}
+ }
+}
+
+function soundJump(){
+ sound(420,.12,"sine");
+ setTimeout(()=>sound(620,.12,"sine"),65);
+}
+
+function soundCookie(){
+ sound(850,.10,"sine");
+ setTimeout(()=>sound(1150,.15,"sine"),90);
+
+ // ¡La frase que dice Chaguagua al comer!
+ playNomNom();
+}
+
+function soundLevel(){
+ sound(500,.16,"triangle");
+ setTimeout(()=>sound(700,.16,"triangle"),140);
+ setTimeout(()=>sound(950,.3,"triangle"),280);
+}
+
+function soundCrash(){
+ sound(150,.35,"sawtooth",.10);
+}
+
+// -----------------------------
+// MÚSICA ALEGRE ORIGINAL
+// -----------------------------
+
+const melody=[
+ 523,659,784,659,587,698,880,698,
+ 659,784,988,784,698,880,1047,880,
+ 784,880,784,659,698,784,698,587,
+ 659,784,880,784,523,659,784,523
+];
+
+const bassNotes=[
+ 131,131,196,196,
+ 110,110,165,165,
+ 131,131,196,196,
+ 98,98,147,147
+];
+
+function playMusicNote(freq,time,duration,volume=.10,wave="sine"){
+
+ if(!audioCtx||!musicGain||!soundOn)return;
+
+ const osc=audioCtx.createOscillator();
+ const gain=audioCtx.createGain();
+
+ osc.type=wave;
+ osc.frequency.setValueAtTime(freq,time);
+
+ gain.gain.setValueAtTime(.001,time);
+ gain.gain.linearRampToValueAtTime(volume,time+.025);
+ gain.gain.exponentialRampToValueAtTime(.001,time+duration);
+
+ osc.connect(gain);
+ gain.connect(musicGain);
+
+ osc.start(time);
+ osc.stop(time+duration+.04);
+}
+
+function scheduleMusic(){
+
+ if(!audioCtx||!musicGain||!soundOn)return;
+
+ const now=audioCtx.currentTime;
+ const beat=.24;
+
+ while(nextMusicTime<now+.20){
+
+  let note=melody[musicStep%melody.length];
+
+  playMusicNote(note,nextMusicTime,.20,.12,"sine");
+
+  if(musicStep%4===0){
+   let bass=bassNotes[Math.floor(musicStep/2)%bassNotes.length];
+   playMusicNote(bass,nextMusicTime,.40,.09,"triangle");
+  }
+
+  if(musicStep%8===0){
+   playMusicNote(note*2,nextMusicTime,.16,.035,"sine");
+  }
+
+  musicStep++;
+  nextMusicTime+=beat;
+ }
+}
+
+function startMusic(){
+
+ if(!soundOn)return;
+ if(!initializeAudio())return;
+
+ if(musicTimer){
+  clearInterval(musicTimer);
+  musicTimer=null;
+ }
+
+ musicStep=0;
+ nextMusicTime=audioCtx.currentTime+.05;
+
+ musicGain.gain.cancelScheduledValues(audioCtx.currentTime);
+ musicGain.gain.setValueAtTime(0,audioCtx.currentTime);
+ musicGain.gain.linearRampToValueAtTime(.85,audioCtx.currentTime+.4);
+
+ scheduleMusic();
+ musicTimer=setInterval(scheduleMusic,80);
+}
+
+function stopMusic(){
+
+ if(musicTimer){
+  clearInterval(musicTimer);
+  musicTimer=null;
+ }
+
+ if(audioCtx&&musicGain){
+  musicGain.gain.cancelScheduledValues(audioCtx.currentTime);
+  musicGain.gain.setTargetAtTime(0,audioCtx.currentTime,.08);
+ }
+}
+
+function toggleSound(){
+
+ soundOn=!soundOn;
+
+ document.getElementById("soundButton").textContent=
+  soundOn?"🔊 SONIDO: ON":"🔇 SONIDO: OFF";
+
+ if(soundOn){
+  if(state==="playing"){
+   startMusic();
+  }
+  sound(700,.15);
+ }else{
+  stopMusic();
+
+  if("speechSynthesis" in window){
+   window.speechSynthesis.cancel();
+  }
+ }
+}
+
+// -----------------------------
+// INICIAR JUEGO
+// -----------------------------
+
+function startGame(){
+
+ player={
+  x:75,y:760,w:76,h:88,
+  vy:0,jumps:0
+ };
+
+ platforms=[
+  {x:0,y:850,w:390,h:38},
+  {x:420,y:790,w:190,h:30},
+  {x:650,y:730,w:190,h:30},
+  {x:880,y:665,w:200,h:30},
+  {x:1120,y:600,w:190,h:30}
+ ];
+
+ obstacles=[];
+ cookies=[];
+ particles=[];
+
+ cameraX=0;
+ cameraY=0;
+ score=0;
+ cookiesCollected=0;
+ speed=3.2;
+ level=1;
+ frame=0;
+ elapsed=0;
+ levelMessage=0;
+ startTime=Date.now();
+
+ state="playing";
+
+ if(soundOn){
+  startMusic();
+ }
+
+ sound(600,.15);
+}
+
+// -----------------------------
+// SALTO
+// -----------------------------
+
+function jump(){
+
+ if(state==="menu"||state==="over"){
+  startGame();
+  return;
+ }
+
+ if(state!=="playing")return;
+
+ if(player.jumps<2){
+  player.vy=player.jumps===0?-13:-10.5;
+  player.jumps++;
+
+  burst(player.x+35,player.y+75,"#ffffff",8);
+  soundJump();
+ }
+}
+
+document.addEventListener("keydown",e=>{
+ if(e.code==="Space"||e.code==="ArrowUp"){
+  e.preventDefault();
+  if(!e.repeat)jump();
+ }
+});
+
+canvas.addEventListener("pointerdown",jump);
+
+// -----------------------------
+// CREAR MUNDO
+// -----------------------------
+
+function generateWorld(){
+
+ let last=platforms[platforms.length-1];
+
+ while(last.x<cameraX+1300){
+
+  let gap=185+Math.random()*65+(level-1)*5;
+  let x=last.x+gap;
+
+  let climb=25+Math.random()*35+(level>3?8:0);
+  let y=Math.max(105,last.y-climb);
+
+  let w=Math.max(115,175+Math.random()*65-(level-1)*7);
+
+  let p={x,y,w,h:28};
+  platforms.push(p);
+
+  if(Math.random()<Math.min(.9,.55+level*.055)){
+
+   const types=["square","triangle","circle","diamond","hexagon"];
+   let type=types[Math.floor(Math.random()*types.length)];
+
+   obstacles.push({
+    x:x+45+Math.random()*Math.max(20,w-85),
+    y:y-32,
+    w:32,h:32,
+    type:type,
+    phase:Math.random()*6
+   });
+  }
+
+  if(Math.random()<.95){
+   cookies.push({
+    x:x+35+Math.random()*Math.max(20,w-65),
+    y:y-65-Math.random()*20,
+    r:13,
+    collected:false,
+    phase:Math.random()*6
+   });
+  }
+
+  last=p;
+ }
+}
+
+// -----------------------------
+// PARTÍCULAS
+// -----------------------------
+
+function burst(x,y,color,n){
+
+ for(let i=0;i<n;i++){
+  particles.push({
+   x,y,
+   vx:(Math.random()-.5)*6,
+   vy:(Math.random()-.5)*6,
+   life:30,
+   color
+  });
+ }
+}
+
+// -----------------------------
+// COLISIONES
+// -----------------------------
+
+function rectHit(a,b){
+ return a.x+12<b.x+b.w-4 &&
+ a.x+a.w-12>b.x+4 &&
+ a.y+12<b.y+b.h &&
+ a.y+a.h>b.y+5;
+}
+
+// -----------------------------
+// ACTUALIZAR JUEGO
+// -----------------------------
+
+function update(){
+
+ if(state!=="playing")return;
+
+ frame++;
+ elapsed=Math.floor((Date.now()-startTime)/1000);
+
+ let newLevel=1+Math.floor(elapsed/20);
+
+ if(newLevel>level){
+  level=newLevel;
+  levelMessage=100;
+  soundLevel();
+  burst(player.x,player.y,"#ffe66d",25);
+ }
+
+ speed=Math.min(7,3.2+(level-1)*.35+score/1800);
+
+ let oldY=player.y;
+
+ player.x+=speed;
+ player.vy+=GRAVITY;
+ player.y+=player.vy;
+
+ cameraX=player.x-155;
+ cameraY=Math.min(cameraY,player.y-420);
+
+ generateWorld();
+
+ // Aterrizar
+ for(let p of platforms){
+
+  let oldBottom=oldY+player.h;
+
+  if(
+   player.x+player.w-8>p.x &&
+   player.x+10<p.x+p.w &&
+   oldBottom<=p.y+5 &&
+   player.y+player.h>=p.y &&
+   player.vy>=0
+  ){
+   player.y=p.y-player.h;
+   player.vy=0;
+   player.jumps=0;
+  }
+ }
+
+ // Figuras geométricas
+ for(let o of obstacles){
+
+  let hit={
+   x:o.x+4,
+   y:o.y+6,
+   w:o.w-8,
+   h:o.h-6
+  };
+
+  if(rectHit(player,hit)){
+   endGame();
+   return;
+  }
+ }
+
+ // Recoger galletas
+ for(let c of cookies){
+
+  if(!c.collected){
+
+   let dx=player.x+player.w/2-c.x;
+   let dy=player.y+player.h/2-c.y;
+
+   if(Math.hypot(dx,dy)<39){
+    c.collected=true;
+    cookiesCollected++;
+    score+=25;
+    burst(c.x,c.y,"#ffdf45",15);
+    soundCookie();
+   }
+  }
+ }
+
+ score+=.04;
+
+ particles=particles.filter(p=>p.life>0);
+
+ for(let p of particles){
+  p.x+=p.vx;
+  p.y+=p.vy;
+  p.life--;
+ }
+
+ if(levelMessage>0)levelMessage--;
+
+ if(player.y-cameraY>H+100){
+  endGame();
+ }
+}
+
+function endGame(){
+
+ state="over";
+ stopMusic();
+
+ if("speechSynthesis" in window){
+  window.speechSynthesis.cancel();
+ }
+
+ best=Math.max(best,Math.floor(score));
+ localStorage.setItem("chaguaguaBest",best);
+
+ soundCrash();
+}
+
+function sx(x){return x-cameraX}
+function sy(y){return y-cameraY}
+
+// -----------------------------
+// FONDO
+// -----------------------------
+
+function background(){
+
+ let g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,"#171052");
+ g.addColorStop(.35,"#5838a5");
+ g.addColorStop(.7,"#a45bc1");
+ g.addColorStop(1,"#f5a6c8");
+
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,W,H);
+
+ ctx.fillStyle="#fff4c7";
+ ctx.globalAlpha=.85;
+ ctx.beginPath();
+ ctx.arc(420,130,45,0,Math.PI*2);
+ ctx.fill();
+ ctx.globalAlpha=1;
+
+ for(let i=0;i<65;i++){
+  let x=(i*97-cameraX*.12)%W;
+  if(x<0)x+=W;
+
+  let y=(i*139)%H;
+
+  ctx.globalAlpha=.45+.4*Math.sin(frame*.035+i);
+  ctx.fillStyle="#fff";
+
+  ctx.beginPath();
+  ctx.arc(x,y,2,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+
+ ctx.fillStyle="#38236f";
+ ctx.beginPath();
+ ctx.moveTo(0,H);
+
+ for(let x=0;x<=W;x+=55){
+  ctx.lineTo(x,690+Math.sin(x*.018+cameraX*.001)*70);
+ }
+
+ ctx.lineTo(W,H);
+ ctx.fill();
+
+ for(let i=0;i<9;i++){
+  let x=(i*150-cameraX*.25)%700;
+  if(x<-100)x+=700;
+
+  let y=180+(i*105)%650;
+
+  ctx.fillStyle="#ffffff35";
+  ctx.beginPath();
+  ctx.arc(x,y,30,0,Math.PI*2);
+  ctx.arc(x+30,y-12,37,0,Math.PI*2);
+  ctx.arc(x+65,y,29,0,Math.PI*2);
+  ctx.fill();
+ }
+}
+
+// -----------------------------
+// PLATAFORMAS
+// -----------------------------
+
+function drawPlatform(p){
+
+ let x=sx(p.x),y=sy(p.y);
+ if(x>W+100||x+p.w<-100)return;
+
+ ctx.fillStyle="#281b5b";
+ ctx.fillRect(x,y,p.w,p.h);
+
+ ctx.fillStyle="#54f1d5";
+ ctx.fillRect(x,y,p.w,7);
+
+ ctx.fillStyle="#8051d5";
+ ctx.fillRect(x,y+8,p.w,p.h-8);
+
+ for(let i=0;i<p.w;i+=28){
+  ctx.fillStyle="#ffffff28";
+  ctx.fillRect(x+i,y+16,13,4);
+ }
+}
+
+// -----------------------------
+// FIGURAS GEOMÉTRICAS
+// -----------------------------
+
+function drawObstacle(o){
+
+ let x=sx(o.x),y=sy(o.y);
+ let pulse=1+Math.sin(frame*.12+o.phase)*.06;
+
+ ctx.save();
+ ctx.translate(x+o.w/2,y+o.h/2);
+ ctx.scale(pulse,pulse);
+
+ let colors={
+  square:"#ff477e",
+  triangle:"#ff9c36",
+  circle:"#39d8ff",
+  diamond:"#c47aff",
+  hexagon:"#ffdf45"
+ };
+
+ ctx.fillStyle=colors[o.type];
+ ctx.strokeStyle="#ffffff";
+ ctx.lineWidth=3;
+
+ ctx.shadowColor=colors[o.type];
+ ctx.shadowBlur=12;
+
+ ctx.beginPath();
+
+ if(o.type==="square"){
+  ctx.rect(-16,-16,32,32);
+ }
+
+ if(o.type==="triangle"){
+  ctx.moveTo(0,-19);
+  ctx.lineTo(19,17);
+  ctx.lineTo(-19,17);
+  ctx.closePath();
+ }
+
+ if(o.type==="circle"){
+  ctx.arc(0,0,17,0,Math.PI*2);
+ }
+
+ if(o.type==="diamond"){
+  ctx.moveTo(0,-21);
+  ctx.lineTo(18,0);
+  ctx.lineTo(0,21);
+  ctx.lineTo(-18,0);
+  ctx.closePath();
+ }
+
+ if(o.type==="hexagon"){
+  for(let i=0;i<6;i++){
+   let a=Math.PI/3*i;
+   let px=Math.cos(a)*19;
+   let py=Math.sin(a)*19;
+   if(i===0)ctx.moveTo(px,py);
+   else ctx.lineTo(px,py);
+  }
+  ctx.closePath();
+ }
+
+ ctx.fill();
+ ctx.stroke();
+
+ ctx.shadowBlur=0;
+ ctx.fillStyle="#ffffff99";
+ ctx.beginPath();
+ ctx.arc(-5,-6,3,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+// -----------------------------
+// GALLETAS
+// -----------------------------
+
+function drawCookie(c){
+
+ if(c.collected)return;
+
+ let x=sx(c.x);
+ let y=sy(c.y)+Math.sin(frame*.08+c.phase)*4;
+
+ ctx.shadowColor="#ffda54";
+ ctx.shadowBlur=15;
+
+ ctx.fillStyle="#eaa03c";
+ ctx.beginPath();
+ ctx.arc(x,y,c.r,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.shadowBlur=0;
+ ctx.fillStyle="#75401e";
+
+ for(let i=0;i<4;i++){
+  ctx.beginPath();
+  ctx.arc(x+(i%2?5:-5),y+(i<2?-5:5),2.5,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ ctx.strokeStyle="#ffe6a8";
+ ctx.lineWidth=2;
+ ctx.stroke();
+}
+
+// -----------------------------
+// CHAGUAGUA
+// -----------------------------
+
+function drawChaguagua(){
+
+ let x=sx(player.x);
+ let y=sy(player.y);
+ let bounce=Math.sin(frame*.18)*2;
+ let running=Math.sin(frame*.3)*4;
+
+ ctx.save();
+ ctx.translate(x+38,y+42+bounce);
+
+ // Sombra
+ ctx.fillStyle="#170e3b55";
+ ctx.beginPath();
+ ctx.ellipse(0,48,35,8,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Cola
+ ctx.strokeStyle="#a65b32";
+ ctx.lineWidth=8;
+ ctx.lineCap="round";
+ ctx.beginPath();
+ ctx.moveTo(25,5);
+ ctx.quadraticCurveTo(46,-12,38,-27);
+ ctx.stroke();
+
+ // Cuerpo
+ let body=ctx.createLinearGradient(-20,0,20,40);
+ body.addColorStop(0,"#ffffff");
+ body.addColorStop(1,"#dedee9");
+
+ ctx.fillStyle=body;
+ ctx.beginPath();
+ ctx.ellipse(0,12,30,25,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Cuatro patas
+ function leg(px,py,offset){
+  ctx.fillStyle="#f5f3f7";
+  ctx.beginPath();
+  ctx.ellipse(px,py+offset,7,13,0,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#fff";
+  ctx.beginPath();
+  ctx.ellipse(px+1,py+offset+9,8,5,0,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ leg(-20,22,running);
+ leg(17,22,-running);
+
+ // Cabeza
+ let head=ctx.createRadialGradient(-8,-27,3,0,-12,34);
+ head.addColorStop(0,"#ffffff");
+ head.addColorStop(1,"#dedde8");
+
+ ctx.fillStyle=head;
+ ctx.beginPath();
+ ctx.ellipse(0,-14,29,30,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Orejas cafés
+ ctx.fillStyle="#99542f";
+
+ ctx.beginPath();
+ ctx.ellipse(-27,-7,11,22,-.35,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.ellipse(27,-7,11,22,.35,0,Math.PI*2);
+ ctx.fill();
+
+ // Manchas cafés alrededor de ambos ojos
+ ctx.fillStyle="#a9683f";
+
+ ctx.beginPath();
+ ctx.ellipse(-12,-19,12,14,-.2,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.ellipse(12,-19,12,14,.2,0,Math.PI*2);
+ ctx.fill();
+
+ // Ojos
+ ctx.fillStyle="#332019";
+ ctx.beginPath();
+ ctx.ellipse(-12,-20,6,8,0,0,Math.PI*2);
+ ctx.ellipse(12,-20,6,8,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Brillos
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.arc(-14,-23,2.5,0,Math.PI*2);
+ ctx.arc(10,-23,2.5,0,Math.PI*2);
+ ctx.fill();
+
+ // Hocico
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.ellipse(0,-3,15,12,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Nariz
+ ctx.fillStyle="#24202a";
+ ctx.beginPath();
+ ctx.ellipse(0,-9,6,4.5,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Sonrisa
+ ctx.strokeStyle="#71422e";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.moveTo(0,-2);
+ ctx.quadraticCurveTo(-5,5,-9,0);
+ ctx.moveTo(0,-2);
+ ctx.quadraticCurveTo(5,5,9,0);
+ ctx.stroke();
+
+ // Collar
+ ctx.fillStyle="#168cff";
+ ctx.fillRect(-21,12,42,5);
+
+ // Placa
+ ctx.fillStyle="#ffcf33";
+ ctx.beginPath();
+ ctx.arc(0,19,5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+// -----------------------------
+// TITO
+// -----------------------------
+
+function drawTito(){
+
+ let x=sx(player.x)-65;
+ let y=sy(player.y)+8;
+ let bounce=Math.sin(frame*.16)*2;
+
+ ctx.save();
+ ctx.translate(x,y+bounce);
+
+ // Piernas
+ ctx.strokeStyle="#315da9";
+ ctx.lineWidth=10;
+ ctx.lineCap="round";
+
+ ctx.beginPath();
+ ctx.moveTo(-7,48);
+ ctx.lineTo(-9,72);
+ ctx.moveTo(7,48);
+ ctx.lineTo(10,72);
+ ctx.stroke();
+
+ // Zapatos
+ ctx.fillStyle="#68432d";
+ ctx.beginPath();
+ ctx.ellipse(-10,74,9,5,0,0,Math.PI*2);
+ ctx.ellipse(11,74,9,5,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Suéter amarillo
+ let shirt=ctx.createLinearGradient(-15,0,15,45);
+ shirt.addColorStop(0,"#ffe978");
+ shirt.addColorStop(1,"#e8a91f");
+
+ ctx.fillStyle=shirt;
+ ctx.beginPath();
+ ctx.roundRect(-16,10,32,42,9);
+ ctx.fill();
+
+ // Brazos
+ ctx.strokeStyle="#f3c9a9";
+ ctx.lineWidth=7;
+ ctx.beginPath();
+ ctx.moveTo(-14,18);
+ ctx.lineTo(-23,36+Math.sin(frame*.15)*3);
+ ctx.moveTo(14,18);
+ ctx.lineTo(23,36-Math.sin(frame*.15)*3);
+ ctx.stroke();
+
+ // Cuello y cara
+ ctx.fillStyle="#f3c9a9";
+ ctx.fillRect(-6,3,12,12);
+
+ ctx.beginPath();
+ ctx.ellipse(0,-12,20,23,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Orejas
+ ctx.beginPath();
+ ctx.arc(-19,-11,5,0,Math.PI*2);
+ ctx.arc(19,-11,5,0,Math.PI*2);
+ ctx.fill();
+
+ // Cabello rizado
+ ctx.fillStyle="#70452c";
+ ctx.beginPath();
+ ctx.arc(-13,-27,9,0,Math.PI*2);
+ ctx.arc(-4,-34,10,0,Math.PI*2);
+ ctx.arc(7,-34,10,0,Math.PI*2);
+ ctx.arc(15,-25,9,0,Math.PI*2);
+ ctx.arc(0,-20,19,Math.PI,Math.PI*2);
+ ctx.fill();
+
+ // Ojos
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.ellipse(-8,-13,5,7,0,0,Math.PI*2);
+ ctx.ellipse(8,-13,5,7,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#392a24";
+ ctx.beginPath();
+ ctx.arc(-8,-13,2.8,0,Math.PI*2);
+ ctx.arc(8,-13,2.8,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.arc(-9,-15,1.5,0,Math.PI*2);
+ ctx.arc(7,-15,1.5,0,Math.PI*2);
+ ctx.fill();
+
+ // Nariz y pecas
+ ctx.fillStyle="#d58c75";
+ ctx.beginPath();
+ ctx.arc(0,-3,4,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#a96950";
+ ctx.beginPath();
+ ctx.arc(-8,-5,1.2,0,Math.PI*2);
+ ctx.arc(-5,-2,1.1,0,Math.PI*2);
+ ctx.arc(8,-5,1.2,0,Math.PI*2);
+ ctx.arc(5,-2,1.1,0,Math.PI*2);
+ ctx.fill();
+
+ // Sonrisa
+ ctx.strokeStyle="#9a5345";
+ ctx.lineWidth=1.8;
+ ctx.beginPath();
+ ctx.arc(0,2,5,.2,Math.PI-.2);
+ ctx.stroke();
+
+ // Detalles de ropa
+ ctx.fillStyle="#fff";
+ ctx.fillRect(-3,16,6,3);
+
+ ctx.fillStyle="#81502e";
+ ctx.beginPath();
+ ctx.arc(0,24,2,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+// -----------------------------
+// CRONÓMETRO
+// -----------------------------
+
+function formatTime(seconds){
+
+ let minutes=Math.floor(seconds/60);
+ let secs=seconds%60;
+
+ return String(minutes).padStart(2,"0")+":"+
+        String(secs).padStart(2,"0");
+}
+
+// -----------------------------
+// INFORMACIÓN DEL JUGADOR
+// -----------------------------
+
+function drawHUD(){
+
+ ctx.fillStyle="#160d42bb";
+ ctx.beginPath();
+ ctx.roundRect(10,10,520,112,16);
+ ctx.fill();
+
+ ctx.textAlign="left";
+
+ ctx.fillStyle="#fff";
+ ctx.font="bold 21px Arial";
+ ctx.fillText("🍪 "+cookiesCollected+" GALLETAS",25,43);
+
+ ctx.fillStyle="#ffe66d";
+ ctx.font="bold 22px Arial";
+ ctx.fillText("⭐ NIVEL "+level,25,77);
+
+ ctx.fillStyle="#fff";
+ ctx.font="bold 20px Arial";
+ ctx.fillText("⏱ "+formatTime(elapsed),310,43);
+
+ ctx.font="bold 17px Arial";
+ ctx.fillStyle="#d9c9ff";
+ ctx.fillText("PUNTOS: "+Math.floor(score),310,77);
+
+ ctx.textAlign="right";
+ ctx.fillStyle="#ffe66d";
+ ctx.font="bold 15px Arial";
+ ctx.fillText("RÉCORD "+best,515,105);
+
+ ctx.textAlign="left";
+
+ if(levelMessage>0){
+
+  ctx.globalAlpha=Math.min(1,levelMessage/25);
+  ctx.fillStyle="#ffe66d";
+  ctx.font="bold 39px Arial";
+  ctx.textAlign="center";
+  ctx.fillText("¡NIVEL "+level+"!",W/2,190);
+  ctx.textAlign="left";
+  ctx.globalAlpha=1;
+ }
+}
+
+// -----------------------------
+// DIBUJAR
+// -----------------------------
+
+function draw(){
+
+ background();
+
+ for(let p of platforms)drawPlatform(p);
+ for(let o of obstacles)drawObstacle(o);
+ for(let c of cookies)drawCookie(c);
+
+ drawTito();
+ drawChaguagua();
+
+ for(let p of particles){
+  ctx.globalAlpha=p.life/30;
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(sx(p.x),sy(p.y),4,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ ctx.globalAlpha=1;
+
+ drawHUD();
+
+ if(state==="menu"||state==="over"){
+
+  ctx.fillStyle="#100b2ddd";
+  ctx.fillRect(0,0,W,H);
+
+  ctx.textAlign="center";
+
+  if(state==="menu"){
+
+   ctx.fillStyle="#ffe66d";
+   ctx.font="bold 42px Arial";
+   ctx.fillText("¡GEO DASH!",W/2,380);
+
+   ctx.fillStyle="#fff";
+   ctx.font="23px Arial";
+   ctx.fillText("Chaguagua y Tito te esperan",W/2,430);
+
+   ctx.font="20px Arial";
+   ctx.fillText("Esquiva las figuras geométricas",W/2,480);
+   ctx.fillText("y recoge todas las galletas",W/2,515);
+
+   ctx.fillStyle="#ffe66d";
+   ctx.font="bold 25px Arial";
+   ctx.fillText("PULSA JUGAR",W/2,590);
+
+   ctx.fillStyle="#d8d0ff";
+   ctx.font="17px Arial";
+   ctx.fillText("¡Con música y sonidos!",W/2,635);
+  }
+
+  if(state==="over"){
+
+   ctx.fillStyle="#ffe66d";
+   ctx.font="bold 48px Arial";
+   ctx.fillText("¡UPS!",W/2,350);
+
+   ctx.fillStyle="#fff";
+   ctx.font="24px Arial";
+   ctx.fillText("¡Chaguagua necesita otro intento!",W/2,410);
+
+   ctx.font="22px Arial";
+   ctx.fillText("Tiempo: "+formatTime(elapsed),W/2,475);
+   ctx.fillText("Galletas: "+cookiesCollected+" 🍪",W/2,515);
+   ctx.fillText("Nivel alcanzado: "+level,W/2,555);
+   ctx.fillText("Puntos: "+Math.floor(score),W/2,595);
+
+   ctx.fillStyle="#ffe66d";
+   ctx.font="bold 24px Arial";
+   ctx.fillText("¡PULSA JUGAR PARA REINTENTAR!",W/2,675);
+  }
+
+  ctx.textAlign="left";
+ }
+}
+
+// -----------------------------
+// BUCLE PRINCIPAL
+// -----------------------------
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+// Preparar pantalla inicial
+player={x:75,y:760,w:76,h:88,vy:0,jumps:0};
+
+platforms=[
+ {x:0,y:850,w:390,h:38},
+ {x:420,y:790,w:190,h:30},
+ {x:650,y:730,w:190,h:30},
+ {x:880,y:665,w:200,h:30},
+ {x:1120,y:600,w:190,h:30}
+];
+
+obstacles=[];
+cookies=[];
+particles=[];
+
+loop();
+
+</script>
+</body>
+</html>
