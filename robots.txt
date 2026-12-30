@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://rosy138.github.io/chaguagua-geo-dash/sitemap.xml
